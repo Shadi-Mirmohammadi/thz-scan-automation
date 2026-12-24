@@ -87,21 +87,33 @@ def read_point(d, f):
     raise TimeoutError(f"lock-in value not valid at {f} GHz")
 
 
+def frequencies(fmin, fmax, step):
+    """Frequencies in GHz from fmin up to at most fmax, after checking the whole range."""
+    if not (F_MIN <= fmin <= fmax <= F_MAX and step > 0):
+        raise ValueError(f"need {F_MIN} <= start <= stop <= {F_MAX} GHz and a step above 0")
+    n = int((fmax - fmin) / step + 1e-6) + 1        # 1e-6 absorbs rounding when the step divides evenly
+    return [fmin + i * step for i in range(n)]
+
+
 def scan(d, fmin, fmax, step, name):
     """Scan up from fmin to fmax and save in the same format as the TOPAS software."""
-    n = int(round((fmax - fmin) / step)) + 1
+    freqs = frequencies(fmin, fmax, step)
+    name = re.sub(r'[<>:"/\\|?*]', "-", name)       # Windows does not allow these in file names
     path = os.path.join(OUT_DIR, time.strftime("%Y%m%d_%H%M%S_") + name + ".txt")
-    t0 = time.time()
-    with open(path, "w") as fh:
-        fh.write("Frequency (GHz)\tTHz Photocurrent (nA)\n")
-        for i in range(n):
-            f = fmin + i * step
-            fh.write(f"{f:.3f}\t{read_point(d, f):.3f}\n")
-            if i % 200 == 0:
-                fh.flush()
-                el = time.time() - t0
-                print(f"  {f:8.3f} GHz  {i + 1}/{n}  {el / 60:5.1f} min, about {el / (i + 1) * (n - i - 1) / 60:5.1f} min left", flush=True)
-    print(f"saved {path} ({(time.time() - t0) / 60:.1f} min)")
+    n, done, t0 = len(freqs), 0, time.time()
+    try:
+        with open(path, "w") as fh:
+            fh.write("Frequency (GHz)\tTHz Photocurrent (nA)\n")
+            for f in freqs:
+                fh.write(f"{f:.3f}\t{read_point(d, f):.3f}\n")
+                fh.flush()                          # a scan that stops early keeps every point
+                done += 1
+                if done % 200 == 1:
+                    el = time.time() - t0
+                    left = el / done * (n - done)
+                    print(f"  {f:8.3f} GHz  {done}/{n}  {el / 60:5.1f} min, about {left / 60:5.1f} min left", flush=True)
+    finally:
+        print(f"saved {done} of {n} points in {path} ({(time.time() - t0) / 60:.1f} min)")
     return path
 
 
