@@ -1,4 +1,4 @@
-"""Automated frequency scans, written for a TOPTICA cw-THz system (Sys DC 110 / TeraControl 110).
+"""Automated frequency scans on a TOPTICA cw-THz system (Sys DC 110 / TeraControl 110).
 
 Talks to TeraControlServerDeCoF over TCP (127.0.0.1:50300) with the Scheme commands in TOPTICA's
 software documentation: frequency-act, lock-in-reset, lock-in-value, beeper-on.

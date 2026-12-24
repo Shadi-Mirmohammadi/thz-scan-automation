@@ -2,7 +2,7 @@
 
 [![tests](https://github.com/Shadi-Mirmohammadi/thz-scan-automation/actions/workflows/tests.yml/badge.svg)](https://github.com/Shadi-Mirmohammadi/thz-scan-automation/actions/workflows/tests.yml)
 
-`thz_scan.py` steps the frequency of a continuous-wave THz system, reads the lock-in photocurrent at each step and saves the scan as a text file. It is written for a TOPTICA cw-THz system (Sys DC 110 with the TeraControl 110 lock-in unit) and talks to the TeraControl server over TCP. A simulated server that answers the same commands is included, so the script and its tests run without the instrument.
+`thz_scan.py` steps the frequency of a continuous-wave THz system, reads the lock-in photocurrent at each step and saves the scan as a text file. I use it on a TOPTICA cw-THz system (Sys DC 110 with the TeraControl 110 lock-in unit), where it talks to the TeraControl server over TCP. A simulated server that answers the same commands is included, so the script and its tests run without the instrument.
 
 ![Simulated scan from 540 to 575 GHz with a dip at 557 GHz](example/simulated_scan.png)
 
@@ -46,6 +46,7 @@ Scans are saved next to the script as `date_time_name.txt`, in the format of a s
 1. Open TOPAS_cwTerahertzControl. It starts and configures the server.
 2. Set the Tx bias, lock-in integration time and amplifier gain in the GUI. The script cannot set these. `INT_TIME` (0.3 s) and `GAIN` (10⁶ V/A) at the top of the script must match them.
 3. Do not press Scan in the GUI while the script runs.
+4. Run `python thz_scan.py test` first. It prints the firmware version, the frequency and one lock-in value, and the unit beeps.
 
 The script never controls the pump laser.
 
