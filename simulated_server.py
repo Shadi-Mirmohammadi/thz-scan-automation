@@ -25,15 +25,10 @@ def photocurrent(f):
     return amplitude * dip * math.cos(2 * math.pi * f)
 
 
-def answer(text, params, integrated):
-    """Reply line for one command. integrated is True once the lock-in integration is over."""
+def answer(text, params):
+    """Reply line for a command that reads or sets a parameter."""
     ref = re.fullmatch(r"\(param-ref '(\S+)\)", text)
     new = re.fullmatch(r"\(param-set! '(\S+) (\S+)\)", text)
-    if text == "(exec 'lock-in-reset)":
-        return "0"
-    if ref and ref.group(1) == "lock-in-value":
-        volts = photocurrent(float(params["frequency-act"])) * 1e-9 * 1e6     # nA through 1e6 V/A
-        return f"({volts:.9f} {'#t' if integrated else '#f'})"
     if ref and ref.group(1) in params:
         return params[ref.group(1)]
     if new and new.group(1) in params:
@@ -58,15 +53,22 @@ def serve(listener, greeting="simulated TeraControl\n> ", echo=False, int_time=0
     while True:
         conn, _ = listener.accept()
         conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        reset = time.monotonic()
+        current, reset = 0, time.monotonic()
         try:
             with conn:
                 send(conn, greeting, packet)
                 for line in conn.makefile(encoding="ascii"):
                     text = line.strip()
                     if text == "(exec 'lock-in-reset)":
-                        reset = time.monotonic()
-                    reply = answer(text, params, time.monotonic() - reset >= int_time)
+                        # one measurement per reset, at the frequency set by then
+                        current, reset = photocurrent(float(params["frequency-act"])), time.monotonic()
+                        reply = "0"
+                    elif text == "(param-ref 'lock-in-value)":
+                        valid = time.monotonic() - reset >= int_time
+                        volts = current * 1e-9 * 1e6 if valid else 0      # nA through 1e6 V/A
+                        reply = f"({volts:.9f} {'#t' if valid else '#f'})"
+                    else:
+                        reply = answer(text, params)
                     send(conn, (line if echo else "") + reply + "\n> ", packet)
         except ConnectionError:
             pass                                     # the client went away, wait for the next one
