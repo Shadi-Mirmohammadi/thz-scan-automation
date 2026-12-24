@@ -1,0 +1,4 @@
+__pycache__/
+.pytest_cache/
+# scans are saved next to the script
+/[0-9]*_[0-9]*_*.txt

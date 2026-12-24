@@ -1,0 +1,4 @@
+# thz_scan.py and simulated_server.py need no packages; these are for the figure and the tests
+matplotlib>=3.6
+numpy
+pytest
