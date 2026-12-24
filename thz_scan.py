@@ -1,19 +1,21 @@
-"""Automated frequency scans on the TOPTICA cw-THz system (Sys DC 110 / TeraControl 110).
+"""Automated frequency scans, written for a TOPTICA cw-THz system (Sys DC 110 / TeraControl 110).
 
-Talks to TeraControlServerDeCoF over TCP (127.0.0.1:50300) with the Scheme commands in
-"130206_THz Software Documentation.pdf": frequency-act, lock-in-reset, lock-in-value, beeper-on.
+Talks to TeraControlServerDeCoF over TCP (127.0.0.1:50300) with the Scheme commands in TOPTICA's
+software documentation: frequency-act, lock-in-reset, lock-in-value, beeper-on.
 
-Before running:
+On the instrument:
   1. Open TOPAS_cwTerahertzControl (it starts and configures the server).
   2. Set Tx bias, lock-in integration time and amplifier gain there, as usual.
      These can only be set in the GUI, not from this script.
   3. Do not press Scan in the GUI while this script runs.
-The 808 nm pump laser is never touched by this script.
+The script never controls the pump laser.
+
+Without the instrument: start simulated_server.py first, the commands below are the same.
 
 Usage (Python 3, no extra packages):
   python thz_scan.py test
   python thz_scan.py point 450
-  python thz_scan.py scan 380 530 0.04 "380-530 GHz-Shadi-air"
+  python thz_scan.py scan 380 530 0.04 "380-530 GHz-air"
   python thz_scan.py sequence 380 530 0.04 air sample air
 """
 import socket, sys, time, os, re
@@ -24,6 +26,7 @@ INT_TIME = 0.300      # lock-in integration time in s, same as the GUI "Int. Tim
 SETTLE = 0.050        # wait after each frequency step before resetting the lock-in, s
 F_MIN, F_MAX = 50.0, 1100.0   # limits of the LF profile (DFB 1414, DFB 1416)
 OUT_DIR = os.path.dirname(os.path.abspath(__file__))
+WORDS = {"test": 1, "point": 2, "scan": 5, "sequence": 5}   # words each command needs
 
 
 class DeCoF:
@@ -118,7 +121,13 @@ def scan(d, fmin, fmax, step, name):
 
 
 def main(a):
-    d = DeCoF()
+    if not a or a[0] not in WORDS or len(a) < WORDS[a[0]]:
+        print(__doc__)
+        return
+    try:
+        d = DeCoF()
+    except ConnectionRefusedError:
+        sys.exit(f"nothing answers on {HOST}:{PORT}. Open TOPAS_cwTerahertzControl or start simulated_server.py.")
     try:
         if a[0] == "test":                       # read-only, plus one beep
             for p in ("fw-ver", "hw-ver", "serial-number", "frequency-act", "lock-in-value"):
@@ -129,16 +138,14 @@ def main(a):
             print(f"{float(a[1]):.3f} GHz: {read_point(d, float(a[1])):.3f} nA")
         elif a[0] == "scan":
             scan(d, float(a[1]), float(a[2]), float(a[3]), a[4])
-        elif a[0] == "sequence":                 # e.g. air sample air; you swap the sample by hand
+        elif a[0] == "sequence":                 # e.g. air sample air, the sample is changed by hand
             fmin, fmax, step = map(float, a[1:4])
             for k, label in enumerate(a[4:], 1):
                 input(f"\n[{k}/{len(a) - 4}] Set up '{label}', then press Enter to scan...")
                 scan(d, fmin, fmax, step, f"{fmin:g}-{fmax:g} GHz-{label}-{k}")
-        else:
-            print(__doc__)
     finally:
         d.close()
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:] or ["help"])
+    main(sys.argv[1:])
