@@ -12,9 +12,18 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
+if len(sys.argv) < 2:
+    sys.exit(__doc__)
 path = sys.argv[1]
 title = sys.argv[2] if len(sys.argv) > 2 else os.path.basename(path)
-f, current = np.loadtxt(path, skiprows=1, unpack=True)       # GHz, nA
+try:
+    with open(path) as fh:
+        rows = [line for line in fh.readlines()[1:] if line.strip()]
+except OSError as error:
+    sys.exit(str(error))
+if len(rows) < 2:                                            # a scan can stop before its second point
+    sys.exit(f"{path} has {len(rows)} points, a plot needs at least 2")
+f, current = np.loadtxt(rows, unpack=True)                   # GHz, nA
 middle = (f[0] + f[-1]) / 2
 zoom = (middle - 1.5, middle + 1.5)
 

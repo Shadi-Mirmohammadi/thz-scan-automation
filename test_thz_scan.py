@@ -2,6 +2,8 @@
 import os
 import re
 import socket
+import subprocess
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -194,3 +196,25 @@ def test_usage_text_needs_no_server(words, monkeypatch, capsys):
     monkeypatch.setattr(thz_scan, "DeCoF", None)
     thz_scan.main(words)
     assert "Usage" in capsys.readouterr().out
+
+
+def plot(*words):
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "plot_scan.py")
+    return subprocess.run([sys.executable, script, *map(str, words)], capture_output=True, text=True)
+
+
+@pytest.mark.parametrize("points", [0, 1, 2])
+def test_plot_of_a_scan_that_stopped_early(points, tmp_path):
+    path = tmp_path / "short.txt"
+    path.write_text("Frequency (GHz)\tTHz Photocurrent (nA)\n" + "500.000\t1.000\n501.000\t2.000\n"[:14 * points])
+    run = plot(path)
+    assert "Traceback" not in run.stderr
+    assert (run.returncode == 0) == (tmp_path / "short.png").exists() == (points == 2)
+    if points < 2:
+        assert f"has {points} points" in run.stderr
+
+
+def test_plot_without_a_scan_gives_a_short_message(tmp_path):
+    assert "python plot_scan.py" in plot().stderr
+    run = plot(tmp_path / "missing.txt")
+    assert "No such file" in run.stderr and "Traceback" not in run.stderr
