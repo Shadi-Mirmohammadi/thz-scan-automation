@@ -13,13 +13,15 @@
 Python 3 without extra packages, tested with 3.9 and 3.13. Start the simulated server in one terminal:
 
 ```
+git clone https://github.com/Shadi-Mirmohammadi/thz-scan-automation
+cd thz-scan-automation
 python simulated_server.py
 ```
 
-Then scan from a second terminal:
+Then scan from a second terminal, in the same folder (151 points, about 1 minute):
 
 ```
-python thz_scan.py scan 550 565 0.1 simulated             # 151 points, about 1 minute
+python thz_scan.py scan 550 565 0.1 simulated
 ```
 
 For the figure and the tests:
@@ -32,12 +34,12 @@ pytest
 
 ## Commands
 
-```
-python thz_scan.py test                                   # check the connection
-python thz_scan.py point 450                              # one reading at 450 GHz
-python thz_scan.py scan 380 530 0.04 "380-530 GHz-air"    # start, stop, step in GHz, file name
-python thz_scan.py sequence 380 530 0.04 air sample air   # several scans, Enter starts each one
-```
+| Command | What it does |
+|---|---|
+| `python thz_scan.py test` | Checks the connection. |
+| `python thz_scan.py point 450` | Takes one reading at 450 GHz. |
+| `python thz_scan.py scan 380 530 0.04 "380-530 GHz-air"` | Takes one scan: start, stop and step in GHz, file name. |
+| `python thz_scan.py sequence 380 530 0.04 air sample air` | Takes several scans. Enter starts each one. |
 
 Scans are saved next to the script as `date_time_name.txt`, in the format of a scan saved from the GUI: two columns with a tab between them, under the headers `Frequency (GHz)` and `THz Photocurrent (nA)`. The scripts in [thz-transmission-analysis](https://github.com/Shadi-Mirmohammadi/thz-transmission-analysis) read this format.
 
@@ -52,15 +54,15 @@ The script never controls the pump laser.
 
 ## How a point is read
 
-1. Set `frequency-act` and wait 50 ms.
+1. Set `frequency-act` and wait 50 ms, or longer when the lasers have to move far, as at the start of a scan.
 2. Send `lock-in-reset` and wait one integration time.
 3. Read `lock-in-value` until the server marks it as valid, for about 2 s at most.
 4. Divide the voltage by the amplifier gain and save the current in nA.
 
 Every reply ends with the prompt `> ` on a new line. The script collects incoming data until the prompt is there, because one reply can arrive in several TCP packets.
 
-The whole range is checked before a scan starts (50 to 1100 GHz), and no point lies above the stop frequency. Each point is written to disk as soon as it is read, so a scan that stops early keeps its points.
+A setting that the server refuses stops the scan. The whole range is checked before a scan starts (50 to 1100 GHz), and no point lies above the stop frequency. An older file is never overwritten. Each point is written to disk as soon as it is read, so a scan that stops early keeps its points.
 
 ## Tests
 
-The tests run the script against the simulated server: with and without a banner, with echo on and off, with replies split into single bytes, with values that are not valid yet and with error replies. They also check the exact commands sent for one point, the frequency limits, the number of points, the file format and the conversion from volts to nA.
+The tests run the script against the simulated server: with and without a banner, with echo on and off, with replies split into single bytes, with values that are not valid yet and with error replies. They also check the exact commands and waits for one point, the frequency limits, the number of points, the file format and the conversion from volts to nA.
