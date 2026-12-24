@@ -18,12 +18,17 @@ Usage (Python 3, no extra packages):
   python thz_scan.py scan 380 530 0.04 "380-530 GHz-air"
   python thz_scan.py sequence 380 530 0.04 air sample air
 """
-import socket, sys, time, os, re
+import os
+import re
+import socket
+import sys
+import time
 
 HOST, PORT = "127.0.0.1", 50300
 GAIN = 1e6            # transimpedance gain in V/A, same as the GUI setting 10^6 V/A
 INT_TIME = 0.300      # lock-in integration time in s, same as the GUI "Int. Time"
 SETTLE = 0.050        # wait after each frequency step before resetting the lock-in, s
+TUNING = 50.0         # GHz/s, half of the maximum tuning speed, for the jump to the start of a scan
 F_MIN, F_MAX = 50.0, 1100.0   # limits of the LF profile (DFB 1414, DFB 1416)
 OUT_DIR = os.path.dirname(os.path.abspath(__file__))
 WORDS = {"test": 1, "point": 2, "scan": 5, "sequence": 5}   # words each command needs
@@ -38,6 +43,7 @@ class DeCoF:
             self._read_to_prompt(timeout=2.0)
         except socket.timeout:
             pass
+        self.at = float(self.ref("frequency-act"))      # GHz, where the lasers are now
 
     def _read_to_prompt(self, timeout=None):
         if timeout is not None:
@@ -53,12 +59,12 @@ class DeCoF:
     def cmd(self, text):
         self.s.sendall((text + "\n").encode("ascii"))
         out = self._read_to_prompt(timeout=10.0)
-        lines = [l for l in out.split("\n") if l.strip()]
+        lines = [line for line in out.split("\n") if line.strip()]
         if lines and lines[0].strip() == text.strip():      # drop the echo, if echo is on
             lines = lines[1:]
-        for l in lines:
-            if l.startswith("Error:"):
-                raise RuntimeError(f"{text} -> {l}")
+        for line in lines:
+            if line.lower().startswith("error"):
+                raise RuntimeError(f"{text} -> {line}")
         return lines[-1].strip() if lines else ""
 
     def ref(self, name):
@@ -66,21 +72,28 @@ class DeCoF:
 
     def set(self, name, value):
         r = self.cmd(f"(param-set! '{name} {value})")
-        if r.lstrip("-").isdigit() and int(r) < 0:
-            raise RuntimeError(f"param-set! {name} {value} returned {r}")
+        if not r.isdigit():         # zero or a positive number means success
+            raise RuntimeError(f"param-set! {name} {value} returned {r or 'nothing'}")
         return r
 
     def close(self):
         self.s.close()
 
 
-def read_point(d, f):
-    """Set the frequency (GHz), integrate once, return the photocurrent in nA."""
+def move(d, f):
+    """Set the frequency (GHz) and give the lasers the time to get there."""
     if not F_MIN <= f <= F_MAX:
         raise ValueError(f"{f} GHz is outside {F_MIN}-{F_MAX} GHz")
     d.set("frequency-act", f"{f:.4f}")
-    time.sleep(SETTLE)
-    d.cmd("(exec 'lock-in-reset)")
+    time.sleep(SETTLE + abs(f - d.at) / TUNING)
+    d.at = f
+
+
+def read_point(d, f):
+    """Set the frequency (GHz), integrate once, return the photocurrent in nA."""
+    move(d, f)
+    if d.cmd("(exec 'lock-in-reset)").startswith("-"):
+        raise RuntimeError(f"lock-in-reset was refused at {f} GHz")
     time.sleep(INT_TIME)
     for _ in range(100):
         m = re.match(r"\(\s*(\S+)\s+(#[tf])\s*\)", d.ref("lock-in-value"))
@@ -104,9 +117,11 @@ def scan(d, fmin, fmax, step, name):
     name = re.sub(r'[<>:"/\\|?*]', "-", name)       # Windows does not allow these in file names
     path = os.path.join(OUT_DIR, time.strftime("%Y%m%d_%H%M%S_") + name + ".txt")
     n, done, t0 = len(freqs), 0, time.time()
-    try:
-        with open(path, "w") as fh:
+    with open(path, "x") as fh:                     # "x" never overwrites an older scan
+        try:
             fh.write("Frequency (GHz)\tTHz Photocurrent (nA)\n")
+            move(d, freqs[0])                       # can take seconds, so the clock starts after it
+            t0 = time.time()
             for f in freqs:
                 fh.write(f"{f:.3f}\t{read_point(d, f):.3f}\n")
                 fh.flush()                          # a scan that stops early keeps every point
@@ -115,8 +130,8 @@ def scan(d, fmin, fmax, step, name):
                     el = time.time() - t0
                     left = el / done * (n - done)
                     print(f"  {f:8.3f} GHz  {done}/{n}  {el / 60:5.1f} min, about {left / 60:5.1f} min left", flush=True)
-    finally:
-        print(f"saved {done} of {n} points in {path} ({(time.time() - t0) / 60:.1f} min)")
+        finally:
+            print(f"saved {done} of {n} points in {path} ({(time.time() - t0) / 60:.1f} min)")
     return path
 
 
@@ -132,7 +147,11 @@ def main(a):
         if a[0] == "test":                       # read-only, plus one beep
             for p in ("fw-ver", "hw-ver", "serial-number", "frequency-act", "lock-in-value"):
                 print(f"{p:15s} {d.ref(p)}")
-            d.set("beeper-on", "#t"); time.sleep(0.3); d.set("beeper-on", "#f")
+            d.set("beeper-on", "#t")
+            try:
+                time.sleep(0.3)
+            finally:
+                d.set("beeper-on", "#f")
             print("if the TeraControl beeped, the connection works")
         elif a[0] == "point":
             print(f"{float(a[1]):.3f} GHz: {read_point(d, float(a[1])):.3f} nA")
@@ -148,4 +167,9 @@ def main(a):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    try:
+        main(sys.argv[1:])
+    except KeyboardInterrupt:
+        sys.exit("stopped")
+    except (ValueError, RuntimeError, OSError) as error:
+        sys.exit(f"{type(error).__name__}: {error}")

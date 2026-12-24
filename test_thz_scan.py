@@ -4,6 +4,7 @@ import re
 import socket
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -18,6 +19,7 @@ def quick(monkeypatch, tmp_path):
     """Skip the waiting times, which only the instrument needs, and save into a temporary folder."""
     monkeypatch.setattr(thz_scan, "SETTLE", 0)
     monkeypatch.setattr(thz_scan, "INT_TIME", 0)
+    monkeypatch.setattr(thz_scan, "TUNING", 1e9)
     monkeypatch.setattr(thz_scan, "OUT_DIR", str(tmp_path))
 
 
@@ -55,12 +57,45 @@ def test_error_replies():
     assert d.ref("beeper-on") == "#f"       # the connection still works afterwards
 
 
-def test_commands_of_one_point(monkeypatch):
+@pytest.mark.parametrize("start, first_wait", [(450, 0.05), (400, 1.05)])       # 50 GHz at 50 GHz/s take 1 s
+def test_commands_and_waits_of_one_point(start, first_wait, monkeypatch):
     d = connect()
-    sent, cmd = [], d.cmd
-    monkeypatch.setattr(d, "cmd", lambda text: sent.append(text) or cmd(text))
+    order, cmd, d.at = [], d.cmd, start
+    monkeypatch.setattr(d, "cmd", lambda text: order.append(text) or cmd(text))
+    monkeypatch.setattr(thz_scan, "SETTLE", 0.05)
+    monkeypatch.setattr(thz_scan, "INT_TIME", 0.3)
+    monkeypatch.setattr(thz_scan, "TUNING", 50)
+    monkeypatch.setattr(thz_scan, "time", SimpleNamespace(sleep=order.append))
     thz_scan.read_point(d, 450)
-    assert sent == ["(param-set! 'frequency-act 450.0000)", "(exec 'lock-in-reset)", "(param-ref 'lock-in-value)"]
+    assert order == ["(param-set! 'frequency-act 450.0000)", first_wait,
+                     "(exec 'lock-in-reset)", 0.3, "(param-ref 'lock-in-value)"]
+
+
+@pytest.mark.parametrize("reply", ["-1", "error: busy", "Laser not ready", ""])
+def test_a_refused_setting_is_an_error(reply, monkeypatch):
+    d = connect()
+    monkeypatch.setattr(d, "_read_to_prompt", lambda timeout=None: reply + "\n")
+    with pytest.raises(RuntimeError):
+        d.set("frequency-act", "450.0000")
+
+
+def test_a_refused_reset_is_an_error(monkeypatch):
+    d = connect()
+    cmd = d.cmd
+    monkeypatch.setattr(d, "cmd", lambda text: "-1" if "lock-in-reset" in text else cmd(text))
+    with pytest.raises(RuntimeError, match="450"):
+        thz_scan.read_point(d, 450)
+
+
+def test_an_older_scan_is_never_overwritten(monkeypatch, capsys):
+    monkeypatch.setattr(thz_scan.time, "strftime", lambda pattern: "20260101_120000_")
+    path = thz_scan.scan(connect(), 500, 501, 1, "same")
+    before = open(path).read()
+    capsys.readouterr()
+    with pytest.raises(FileExistsError):
+        thz_scan.scan(connect(), 600, 601, 1, "same")
+    assert open(path).read() == before
+    assert "saved" not in capsys.readouterr().out
 
 
 def test_waits_for_a_valid_value():
@@ -115,6 +150,13 @@ def test_scan_file():
         assert line == f"{f:.3f}\t{photocurrent(f):.3f}"
 
 
+def test_time_left_does_not_count_the_jump_to_the_start(monkeypatch, capsys):
+    monkeypatch.setattr(thz_scan, "TUNING", 1000)
+    thz_scan.scan(connect(), 1000, 1100, 1, "jump")                 # 0.5 s from 500 GHz, then 101 quick points
+    left = re.search(r"about +([\d.]+) min left", capsys.readouterr().out).group(1)
+    assert float(left) < 0.5                                        # 0.8 with the jump
+
+
 def test_lost_connection_keeps_the_points(monkeypatch, tmp_path, capsys):
     d, read_point = connect(), thz_scan.read_point
     on_disk = []
@@ -140,8 +182,11 @@ def test_command_line(monkeypatch, tmp_path, capsys):
     assert "450.000 GHz: 40.631 nA" in capsys.readouterr().out
     thz_scan.main(["scan", "500", "501", "0.5", "simulated"])
     thz_scan.main(["sequence", "500", "501", "0.5", "air", "sample", "air"])
-    names = sorted(name[16:] for name in os.listdir(tmp_path))
+    files = sorted(os.listdir(tmp_path), key=lambda name: name[16:])
+    names = [name[16:] for name in files]
     assert names == ["500-501 GHz-air-1.txt", "500-501 GHz-air-3.txt", "500-501 GHz-sample-2.txt", "simulated.txt"]
+    for name in files:
+        assert len(open(tmp_path / name).readlines()) == 1 + 3      # header, 500, 500.5 and 501 GHz
 
 
 @pytest.mark.parametrize("words", [[], ["help"], ["scan", "380", "530"]])
